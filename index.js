@@ -1,0 +1,48 @@
+/**
+ * graph-ui-compute — UI geometry compute layer.
+ *
+ * Sits between graph-headless (pure math) and the presentation layer (Muffin/React).
+ * Zero framework dependencies. Can be extracted as a standalone package.
+ *
+ * Responsibilities:
+ *   - Keyed DOM diffing (enter/update/exit without D3)
+ *   - SVG element creation and attribute mapping (named operations, no SVG knowledge in presenter)
+ *   - Overlay/panel screen position computation
+ *   - SVG coordinate conversion (client → SVG space)
+ *   - Node drag interaction (pointer-event drag with threshold)
+ *   - Port dot render data derivation
+ *
+ * The presentation layer executes intent; this layer executes DOM writes.
+ *
+ *   graph-headless          pure math, no DOM
+ *         ↓
+ *   graph-ui-compute        DOM geometry, no framework   ← this layer
+ *         ↓
+ *   knowledge-graph-v2      Muffin presentation layer
+ */
+
+export { keyedJoin }              from './keyed-diff.js';
+export { svgPointer }             from './svg-pointer.js';
+export { bindNodeDrag }           from './node-drag.js';
+export { bindPanZoom }            from './pan-zoom.js';
+export { relativeScreenPos }      from './overlay-geometry.js';
+export { createToolbarRegistry }  from './toolbar-registry.js';
+export { computePortDots }        from './port-dots.js';
+
+export {
+    ensureLayer,
+    createNodeElement,
+    updateNodePosition,
+    createEdgeElement,
+    updateEdgePath,
+    createPortDot,
+    updatePortDotPosition,
+    createTouchPointElement,
+    updateTouchPointPosition,
+    createPlaceholderLinkElement,
+    updatePlaceholderLinkPath,
+} from './svg-elements.js';
+
+// Geometry re-exported from headless for renderer convenience —
+// keeps the presentation layer's import surface to a single layer.
+export { horizontalLinkPath } from '@wity/graph-headless';
