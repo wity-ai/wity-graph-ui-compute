@@ -7,17 +7,6 @@
   "exports": {
     ".": "./index.js"
   },
-  "files": [
-    "index.js",
-    "keyed-diff.js",
-    "node-drag.js",
-    "overlay-geometry.js",
-    "pan-zoom.js",
-    "port-dots.js",
-    "svg-elements.js",
-    "svg-pointer.js",
-    "toolbar-registry.js"
-  ],
   "keywords": ["graph", "svg", "ui-compute", "dom", "geometry"],
   "license": "MIT",
   "peerDependencies": {
