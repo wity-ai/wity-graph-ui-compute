@@ -27,6 +27,7 @@ export { bindNodeDrag }           from './node-drag.js';
 export { bindPanZoom }            from './pan-zoom.js';
 export { relativeScreenPos }      from './overlay-geometry.js';
 export { createToolbarRegistry }  from './toolbar-registry.js';
+export { bindContextMenu }        from './context-menu.js';
 export { computePortDots }        from './port-dots.js';
 
 export {

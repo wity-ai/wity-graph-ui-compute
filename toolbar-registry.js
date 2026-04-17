@@ -1,32 +1,33 @@
 /**
  * createToolbarRegistry — manages floating node toolbar overlays.
  *
- * Each toolbar is a graph-level singleton overlay element that anchors to a
- * slot inside the currently selected node. This layer owns everything about
- * HOW toolbars are positioned — the presentation layer only says WHEN to
- * show/hide them and WHAT data to render.
+ * Each toolbar is a graph-level singleton overlay element. This layer owns
+ * everything about HOW toolbars are positioned.
  *
  * Architecture:
  *   headless    — toolbar data/schema on nodes (availableActions, availableStyleConfig …)
  *   ui-compute  — slot discovery, coordinate math, side-aware transform, drag tracking  ← here
  *   presentation — overlay components (rendering only), SelectionManager (show/hide only)
  *
- * Side-aware transform:
- *   'right' — overlay top-left at slot position  (slot has gap baked in via CSS)
- *   'top'   — overlay bottom-left at slot position + 8px gap  (translate -100% - 8px vertically)
- *   (extend for 'bottom' / 'left' as needed)
+ * Side-aware positioning:
+ *   'right'  — overlay top-left at slot position (slot has gap baked in via CSS)
+ *   'top'    — overlay bottom-left at slot + 8px gap (height measured in JS, pure pixels)
+ *   'cursor' — positioned at explicit (x, y) screen coords passed to show().
+ *              Does NOT reposition on pan/zoom (dismisses instead).
+ *              Does NOT participate in drag tracking.
  *
- * register({ id, side, overlayEl, component, getSlot })
+ * register({ id, side, getComponent, getSlot })
  *   component must expose: show(data), hide()
- *   overlayEl is the component's host DOM element (style.transform is written directly)
+ *   getSlot not used for side:'cursor'
  *
- * show(id, nodeEl, data)       — anchor to node, render data, fix position after paint
- * hide(id)                     — detach and hide
- * hideAll()                    — hide all registered toolbars
- * repositionAll()              — call on every pan/zoom step
- * beginDrag(nodeUid)           — disable transition for frame-accurate drag tracking
- * endDrag()                    — restore transition
- * destroy()                    — clean up
+ * show(id, nodeEl, data)           — slot-based toolbars (side: right/top)
+ * show(id, { x, y }, data)         — cursor toolbars (side: cursor)
+ * hide(id)                         — detach and hide
+ * hideAll()                        — hide all registered toolbars
+ * repositionAll()                  — call on every pan/zoom step (skips cursor toolbars)
+ * beginDrag(nodeUid)               — disable transition for drag tracking (skips cursor)
+ * endDrag()                        — restore transition
+ * destroy()                        — clean up
  */
 
 import { relativeScreenPos } from './overlay-geometry.js';
@@ -39,17 +40,18 @@ export function createToolbarRegistry(containerEl) {
         const el = t.overlayEl;
         if (!el) return;
         if (t.side === 'top') {
-            // Slot is at node top-left. Overlay renders downward, so shift it up
-            // by its own rendered height + gap — pure pixels, no calc(%) in transform
-            // (percentage in transforms causes pointer-event hit-area misalignment).
             const h = el.getBoundingClientRect().height;
             el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y - h - 8)}px)`;
         } else {
+            // 'right' and 'cursor' — place top-left at (x, y)
             el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
         }
     }
 
     function _reposition(t) {
+        // Cursor-anchored toolbars don't track pan/zoom — they sit at a fixed
+        // screen position and should be dismissed when the graph moves.
+        if (t.side === 'cursor') return;
         if (!t.activeNodeEl || !t.overlayEl) return;
         const slot = t.getSlot(t.activeNodeEl);
         if (!slot) return;
@@ -60,44 +62,61 @@ export function createToolbarRegistry(containerEl) {
     return {
         /**
          * Register a toolbar.
-         * getComponent is a function — resolved lazily so registration can happen
-         * in postRender before child components have connected to composedScope.
+         * getComponent resolved lazily — safe to call in postRender before
+         * child components have connected to composedScope.
          */
         register({ id, side = 'right', getComponent, getSlot }) {
             _toolbars.set(id, {
                 side,
                 get component() { return getComponent(); },
                 get overlayEl()  { return getComponent()?._getDomNode(); },
-                getSlot,
+                getSlot:     getSlot ?? (() => null),
                 activeNodeEl: null,
                 showGen: 0,
             });
         },
 
         /**
-         * Show a toolbar anchored to nodeEl, rendering data.
-         * component.show(data) handles rendering + visibility animation.
-         * Registry handles all transform/positioning via double-rAF (fixes
-         * the "not working until drag" timing issue).
+         * Show a toolbar.
+         *
+         * Slot-based (side: 'right' | 'top'):
+         *   show(id, nodeEl, data)  — anchors to nodeEl's slot
+         *
+         * Cursor (side: 'cursor'):
+         *   show(id, { x, y }, data)  — positions at container-relative screen coords
          */
-        show(id, nodeEl, data) {
+        show(id, nodeElOrCoords, data) {
             const t = _toolbars.get(id);
             if (!t || !t.component) return;
-            t.activeNodeEl = nodeEl;
+
             t.showGen = (t.showGen || 0) + 1;
             const gen = t.showGen;
 
-            t.component.show(data);
+            if (t.side === 'cursor') {
+                const { x, y } = nodeElOrCoords;
+                t.activeNodeEl = null;   // cursor toolbars have no node anchor
+                t.component.show(data);
 
-            requestAnimationFrame(() => requestAnimationFrame(() => {
-                if (t.showGen !== gen || !t.activeNodeEl || !t.overlayEl) return;
-                const slot = t.getSlot(t.activeNodeEl);
-                if (!slot) return;
-                const { x, y } = relativeScreenPos(containerEl, slot);
-                t.overlayEl.style.transition = 'none';
-                _applyTransform(t, x, y);
-                requestAnimationFrame(() => { if (t.overlayEl) t.overlayEl.style.transition = ''; });
-            }));
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    if (t.showGen !== gen || !t.overlayEl) return;
+                    t.overlayEl.style.transition = 'none';
+                    _applyTransform(t, x, y);
+                    requestAnimationFrame(() => { if (t.overlayEl) t.overlayEl.style.transition = ''; });
+                }));
+            } else {
+                t.activeNodeEl = nodeElOrCoords;
+                t.component.show(data);
+
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    if (t.showGen !== gen || !t.activeNodeEl || !t.overlayEl) return;
+                    const slot = t.getSlot(t.activeNodeEl);
+                    if (!slot) return;
+                    const { x, y } = relativeScreenPos(containerEl, slot);
+                    t.overlayEl.style.transition = 'none';
+                    _applyTransform(t, x, y);
+                    requestAnimationFrame(() => { if (t.overlayEl) t.overlayEl.style.transition = ''; });
+                }));
+            }
         },
 
         hide(id) {
@@ -112,14 +131,15 @@ export function createToolbarRegistry(containerEl) {
             for (const id of _toolbars.keys()) this.hide(id);
         },
 
-        /** Call on every pan/zoom step to keep all visible toolbars aligned. */
+        /** Call on every pan/zoom step. Cursor-anchored toolbars are skipped. */
         repositionAll() {
             for (const t of _toolbars.values()) _reposition(t);
         },
 
-        /** Disable CSS transition so toolbars track the dragged node frame-by-frame. */
+        /** Disable CSS transition so slot-anchored toolbars track drag frame-by-frame. */
         beginDrag(nodeUid) {
             for (const t of _toolbars.values()) {
+                if (t.side === 'cursor') continue;
                 if (t.overlayEl && t.activeNodeEl?.getAttribute('uid') === nodeUid) {
                     t.overlayEl.style.transition = 'none';
                 }
@@ -128,6 +148,7 @@ export function createToolbarRegistry(containerEl) {
 
         endDrag() {
             for (const t of _toolbars.values()) {
+                if (t.side === 'cursor') continue;
                 if (t.overlayEl) t.overlayEl.style.transition = '';
             }
         },
