@@ -1,22 +1,33 @@
 /**
  * bindPanZoom — framework-agnostic pan/zoom event binding and DOM application.
  *
- * Binds wheel + pointer drag to svgEl, writes the canvas transform to viewportEl,
- * and exposes an animateTo() controller for programmatic navigation.
+ * Binds wheel + pointer drag to targetEl, writes the canvas transform to
+ * viewportEl (SVG mode) or calls onApplyTransform (CSS mode), and exposes
+ * an animateTo() controller for programmatic navigation.
  *
- * Analogous to bindNodeDrag — the presentation layer calls this once in init(),
- * passes an onTransformChange callback for its own notifications, and delegates
- * all SVG attribute writes and event wiring here.
+ * SVG mode (default — existing wity-app usage, zero changes):
+ *   bindPanZoom(svgEl, viewportEl, canvas)
+ *   → writes transform attribute on <g class="kg-viewport">
  *
- * @param {SVGSVGElement}    svgEl       The root <svg> element (receives events)
- * @param {SVGGElement}      viewportEl  The <g class="kg-viewport"> to transform
- * @param {object}           canvas      GraphCanvasState instance
+ * CSS mode (new — for div-based layouts):
+ *   bindPanZoom(containerEl, null, canvas, { onApplyTransform: (t) => el.style.transform = t })
+ *   → calls onApplyTransform with a CSS matrix() string on every change
+ *   → set dragTarget: 'any' so drag works on the whole container, not just SVG background
+ *
+ * @param {Element}          targetEl            Element that receives wheel/pointer events
+ * @param {SVGGElement|null} viewportEl          SVG <g> to transform (null in CSS mode)
+ * @param {object}           canvas              GraphCanvasState or PanZoomState instance
  * @param {object}           [opts]
- * @param {Function}         [opts.onTransformChange]  Called after every transform apply
+ * @param {Function}         [opts.onTransformChange]   Called after every transform apply
+ * @param {Function}         [opts.onApplyTransform]    CSS mode: called with transform string
+ *                                                       instead of writing to viewportEl
+ * @param {'background'|'any'} [opts.dragTarget='background']
+ *                                                'any' — drag starts on any pointer event
+ *                                                'background' — default SVG behaviour
  * @returns {{ applyTransform, animateTo, destroy }}
  */
-export function bindPanZoom(svgEl, viewportEl, canvas, opts = {}) {
-    const { onTransformChange } = opts;
+export function bindPanZoom(targetEl, viewportEl, canvas, opts = {}) {
+    const { onTransformChange, onApplyTransform, dragTarget = 'background' } = opts;
 
     const PAN_ANIMATION_DURATION = 300;   // ms
     const PAN_ANIMATION_INTERVAL = 15;    // ms per step
@@ -27,7 +38,11 @@ export function bindPanZoom(svgEl, viewportEl, canvas, opts = {}) {
     // ─── Core apply ───────────────────────────────────────────────────────────
 
     function applyTransform() {
-        if (viewportEl) viewportEl.setAttribute('transform', canvas.getTransform());
+        if (onApplyTransform) {
+            onApplyTransform(canvas.getTransform());
+        } else if (viewportEl) {
+            viewportEl.setAttribute('transform', canvas.getTransform());
+        }
         onTransformChange?.();
     }
 
@@ -69,7 +84,7 @@ export function bindPanZoom(svgEl, viewportEl, canvas, opts = {}) {
                     const startZoom = canvas.zoom;
                     const dz        = targetZoom - startZoom;
                     const t0        = performance.now();
-                    const vp        = canvas.getViewport();
+                    const vp        = canvas.getViewport?.() ?? { width: 900, height: 500 };
                     const fx        = focalPoint?.x ?? vp.width  / 2;
                     const fy        = focalPoint?.y ?? vp.height / 2;
 
@@ -98,7 +113,7 @@ export function bindPanZoom(svgEl, viewportEl, canvas, opts = {}) {
 
     function _onWheel(ev) {
         ev.preventDefault();
-        const rect   = svgEl.getBoundingClientRect();
+        const rect   = targetEl.getBoundingClientRect();
         const factor = Math.exp(-ev.deltaY * 0.003);
         canvas.zoomToPoint(canvas.zoom * factor, ev.clientX - rect.left, ev.clientY - rect.top);
         applyTransform();
@@ -108,11 +123,15 @@ export function bindPanZoom(svgEl, viewportEl, canvas, opts = {}) {
     let _lastX = 0, _lastY = 0;
 
     function _onPointerDown(ev) {
-        if (ev.target !== svgEl && ev.target.getAttribute('name') !== 'background') return;
+        const isBackground = dragTarget === 'any'
+            || ev.target === targetEl
+            || ev.target.getAttribute('name') === 'background';
+        if (!isBackground) return;
         _dragging = true;
         _lastX = ev.clientX;
         _lastY = ev.clientY;
-        document.body.style.userSelect = 'none';   // suppress text selection for entire pan
+        if (targetEl.setPointerCapture) targetEl.setPointerCapture(ev.pointerId);
+        document.body.style.userSelect = 'none';
     }
 
     function _onPointerMove(ev) {
@@ -126,24 +145,24 @@ export function bindPanZoom(svgEl, viewportEl, canvas, opts = {}) {
     function _onPointerStop() {
         if (!_dragging) return;
         _dragging = false;
-        document.body.style.userSelect = '';   // restore text selection
+        document.body.style.userSelect = '';
     }
 
-    svgEl.addEventListener('wheel',         _onWheel,       { passive: false });
-    svgEl.addEventListener('pointerdown',   _onPointerDown);
-    svgEl.addEventListener('pointermove',   _onPointerMove);
-    svgEl.addEventListener('pointerup',     _onPointerStop);
-    svgEl.addEventListener('pointercancel', _onPointerStop);
+    targetEl.addEventListener('wheel',         _onWheel,       { passive: false });
+    targetEl.addEventListener('pointerdown',   _onPointerDown);
+    targetEl.addEventListener('pointermove',   _onPointerMove);
+    targetEl.addEventListener('pointerup',     _onPointerStop);
+    targetEl.addEventListener('pointercancel', _onPointerStop);
 
     // ─── Controller ───────────────────────────────────────────────────────────
 
     function destroy() {
         clearInterval(_panIntervalId);
-        svgEl.removeEventListener('wheel',         _onWheel);
-        svgEl.removeEventListener('pointerdown',   _onPointerDown);
-        svgEl.removeEventListener('pointermove',   _onPointerMove);
-        svgEl.removeEventListener('pointerup',     _onPointerStop);
-        svgEl.removeEventListener('pointercancel', _onPointerStop);
+        targetEl.removeEventListener('wheel',         _onWheel);
+        targetEl.removeEventListener('pointerdown',   _onPointerDown);
+        targetEl.removeEventListener('pointermove',   _onPointerMove);
+        targetEl.removeEventListener('pointerup',     _onPointerStop);
+        targetEl.removeEventListener('pointercancel', _onPointerStop);
     }
 
     return { applyTransform, animateTo, destroy };
