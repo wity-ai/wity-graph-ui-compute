@@ -47,3 +47,8 @@ export {
 // Geometry re-exported from headless for renderer convenience —
 // keeps the presentation layer's import surface to a single layer.
 export { horizontalLinkPath } from '@wity/graph-headless';
+
+// ─── Presence / cursor capture ────────────────────────────────────────────────
+// Bridges DOM pointer events to SVG-space coordinates for session/presence use.
+// Feed results into SessionLog.record() or PresenceState.updateCursor().
+export { bindCursorCapture }  from './cursor-capture.js';
