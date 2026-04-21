@@ -98,30 +98,54 @@ export function updateEdgePath(el, d) {
 
 /**
  * Create an SVG <circle> port dot and append it to parentEl.
+ *
+ * Style fields (all optional — sensible defaults applied):
+ *   color        {string}  Fill color.                          Default: '#6b7280'
+ *   radius       {number}  Circle radius in px.                 Default: 6
+ *   stroke       {string}  Stroke (outline) color.              Default: 'none'
+ *   strokeWidth  {number}  Stroke width in px.                  Default: 0
+ *   opacity      {number}  0–1 opacity.                         Default: 1
+ *   className    {string}  CSS class(es) for full CSS styling.  Default: none
+ *                          When set, CSS takes full control —
+ *                          use fill/stroke/r in CSS rather than style fields.
+ *
  * @param {SVGElement} parentEl
- * @param {object}     d  { nodeUid, portId, x, y, style: { color, radius } }
+ * @param {object}     d  { nodeUid, portId, x, y, style? }
  * @returns {SVGCircleElement}
  */
 export function createPortDot(parentEl, d) {
+    const s = d.style ?? {};
     const c = document.createElementNS(SVG_NS, 'circle');
-    c.setAttribute('node-uid', d.nodeUid);
-    c.setAttribute('port-id',  d.portId);
-    c.setAttribute('cx',       d.x);
-    c.setAttribute('cy',       d.y);
-    c.setAttribute('r',        d.style?.radius ?? 6);
-    c.setAttribute('fill',     d.style?.color  ?? '#6b7280');
+    c.setAttribute('node-uid',    d.nodeUid);
+    c.setAttribute('port-id',     d.portId);
+    c.setAttribute('cx',          d.x);
+    c.setAttribute('cy',          d.y);
+    c.setAttribute('r',           s.radius      ?? 6);
+    c.setAttribute('fill',        s.color       ?? '#6b7280');
+    c.setAttribute('stroke',      s.stroke      ?? 'none');
+    c.setAttribute('stroke-width', s.strokeWidth ?? 0);
+    if (s.opacity  != null) c.setAttribute('opacity', s.opacity);
+    if (s.className)        c.setAttribute('class',   s.className);
     parentEl.appendChild(c);
     return c;
 }
 
 /**
- * Update the position of an existing port dot.
+ * Update the position (and optionally style) of an existing port dot.
  * @param {SVGCircleElement} el
- * @param {object}           d  { x, y }
+ * @param {object}           d  { x, y, style? }
  */
 export function updatePortDotPosition(el, d) {
     el.setAttribute('cx', d.x);
     el.setAttribute('cy', d.y);
+    if (!d.style) return;
+    const s = d.style;
+    if (s.radius      != null) el.setAttribute('r',            s.radius);
+    if (s.color       != null) el.setAttribute('fill',         s.color);
+    if (s.stroke      != null) el.setAttribute('stroke',       s.stroke);
+    if (s.strokeWidth != null) el.setAttribute('stroke-width', s.strokeWidth);
+    if (s.opacity     != null) el.setAttribute('opacity',      s.opacity);
+    if (s.className   != null) el.setAttribute('class',        s.className);
 }
 
 // ─── Touch point ──────────────────────────────────────────────────────────────
@@ -166,14 +190,24 @@ export function updateTouchPointPosition(el, d) {
  * @param {string}     pathStr  SVG path data
  * @returns {SVGPathElement}
  */
+/**
+ * Create an SVG <path> for a drag-to-connect placeholder (rubber-band) link.
+ *
+ * @param {SVGElement} parentEl
+ * @param {object}     d        { srcUid, style?: { stroke, strokeWidth, dashArray, className } }
+ * @param {string}     pathStr  SVG path data
+ * @returns {SVGPathElement}
+ */
 export function createPlaceholderLinkElement(parentEl, d, pathStr) {
+    const s = d.style ?? {};
     const path = document.createElementNS(SVG_NS, 'path');
-    path.setAttribute('class',        'placeholder-link');
-    path.setAttribute('src-uid',      d.srcUid);
-    path.setAttribute('stroke',       'darkgray');
-    path.setAttribute('stroke-width', '2px');
-    path.setAttribute('fill',         'none');
-    path.setAttribute('d',            pathStr);
+    path.setAttribute('src-uid',          d.srcUid);
+    path.setAttribute('fill',             'none');
+    path.setAttribute('stroke',           s.stroke      ?? 'darkgray');
+    path.setAttribute('stroke-width',     s.strokeWidth ?? '2px');
+    path.setAttribute('stroke-dasharray', s.dashArray   ?? '6 3');
+    path.setAttribute('d',                pathStr);
+    path.setAttribute('class', s.className ? `placeholder-link ${s.className}` : 'placeholder-link');
     parentEl.appendChild(path);
     return path;
 }
