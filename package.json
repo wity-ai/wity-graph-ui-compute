@@ -1,6 +1,6 @@
 {
   "name": "@wity/graph-ui-compute",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "UI geometry compute layer for wity graph. DOM operations and coordinate math — no framework dependencies.",
   "type": "module",
   "main": "./index.js",
@@ -10,7 +10,7 @@
   "keywords": ["graph", "svg", "ui-compute", "dom", "geometry"],
   "license": "MIT",
   "dependencies": {
-    "@wity/graph-headless": "github:Vritti-ai/wity-graph-headless#v0.2.3"
+    "@wity/graph-headless": "github:Vritti-ai/wity-graph-headless#v0.2.4"
   },
   "publishConfig": {
     "access": "public"

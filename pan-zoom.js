@@ -34,6 +34,7 @@ export function bindPanZoom(targetEl, viewportEl, canvas, opts = {}) {
     const ZOOM_TRANSITION_TIME   = 250;   // ms
 
     let _panIntervalId = null;
+    let _zoomRafId     = null;
 
     // ─── Core apply ───────────────────────────────────────────────────────────
 
@@ -61,6 +62,7 @@ export function bindPanZoom(targetEl, viewportEl, canvas, opts = {}) {
      */
     function animateTo(targetPan, targetZoom = null, onComplete, focalPoint) {
         clearInterval(_panIntervalId);
+        cancelAnimationFrame(_zoomRafId);
 
         const startPan = canvas.pan;
         const steps    = Math.round(PAN_ANIMATION_DURATION / PAN_ANIMATION_INTERVAL);
@@ -94,7 +96,7 @@ export function bindPanZoom(targetEl, viewportEl, canvas, opts = {}) {
                         canvas.zoomToPoint(newZ, fx, fy);
                         applyTransform();
                         if (p < 1) {
-                            requestAnimationFrame(tick);
+                            _zoomRafId = requestAnimationFrame(tick);
                         } else {
                             canvas.zoomToPoint(targetZoom, fx, fy);
                             applyTransform();
@@ -158,6 +160,7 @@ export function bindPanZoom(targetEl, viewportEl, canvas, opts = {}) {
 
     function destroy() {
         clearInterval(_panIntervalId);
+        cancelAnimationFrame(_zoomRafId);
         targetEl.removeEventListener('wheel',         _onWheel);
         targetEl.removeEventListener('pointerdown',   _onPointerDown);
         targetEl.removeEventListener('pointermove',   _onPointerMove);
