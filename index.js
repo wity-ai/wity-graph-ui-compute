@@ -44,9 +44,14 @@ export {
     updatePlaceholderLinkPath,
 } from './svg-elements.js';
 
-// Geometry re-exported from headless for renderer convenience —
-// keeps the presentation layer's import surface to a single layer.
-export { horizontalLinkPath } from '@wity/graph-headless';
+// Headless re-exports for renderer convenience —
+// keeps the presentation layer's import surface to a single package.
+export { horizontalLinkPath, getNodeAtPoint, getNodesInRect } from '@wity/graph-headless';
+
+// ─── Port drag ────────────────────────────────────────────────────────────────
+// Drag-from-port gesture for drawing edges between existing nodes.
+// Pair with getNodeAtPoint (graph-headless) to hit-test the drop target.
+export { bindPortDrag }       from './port-drag.js';
 
 // ─── Presence / cursor capture ────────────────────────────────────────────────
 // Bridges DOM pointer events to SVG-space coordinates for session/presence use.
