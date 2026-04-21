@@ -44,9 +44,8 @@ export {
     updatePlaceholderLinkPath,
 } from './svg-elements.js';
 
-// horizontalLinkPath re-exported for renderer convenience (SVG edge path is a UI concern).
-// Spatial queries (getNodeAtPoint, getNodesInRect) are pure headless — import from @wity/graph-headless.
-export { horizontalLinkPath } from '@wity/graph-headless';
+// Headless re-exports — presentation layer imports everything from @wity/graph-ui-compute only.
+export { horizontalLinkPath, getNodeAtPoint, getNodesInRect } from '@wity/graph-headless';
 
 // ─── Port drag ────────────────────────────────────────────────────────────────
 // Drag-from-port gesture for drawing edges between existing nodes.
