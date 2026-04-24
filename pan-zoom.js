@@ -24,7 +24,7 @@
  * @param {'background'|'any'} [opts.dragTarget='background']
  *                                                'any' — drag starts on any pointer event
  *                                                'background' — default SVG behaviour
- * @returns {{ applyTransform, animateTo, destroy }}
+ * @returns {{ applyTransform, animateTo, animateToFit, destroy }}
  */
 export function bindPanZoom(targetEl, viewportEl, canvas, opts = {}) {
     const { onTransformChange, onApplyTransform, dragTarget = 'background' } = opts;
@@ -111,6 +111,50 @@ export function bindPanZoom(targetEl, viewportEl, canvas, opts = {}) {
         }, PAN_ANIMATION_INTERVAL);
     }
 
+    /**
+     * Animate pan and zoom simultaneously to fit a pre-computed getFitToContent result.
+     *
+     * Unlike animateTo() which sequences pan → zoom, this interpolates both in a
+     * single RAF loop so the computed pan (which is zoom-dependent) stays correct
+     * throughout the transition.
+     *
+     * @param {{ pan: { x, y }, zoom: number } | null} fitResult  Return value of getFitToContent()
+     * @param {Function} [onComplete]
+     */
+    function animateToFit(fitResult, onComplete) {
+        if (!fitResult) return;
+        clearInterval(_panIntervalId);
+        cancelAnimationFrame(_zoomRafId);
+
+        const FIT_DURATION = 350;   // ms
+        const startPan     = { x: canvas.pan.x, y: canvas.pan.y };
+        const startZoom    = canvas.zoom;
+        const { pan: targetPan, zoom: targetZoom } = fitResult;
+        const t0 = performance.now();
+
+        const tick = (now) => {
+            const raw = Math.min((now - t0) / FIT_DURATION, 1);
+            const p   = 1 - Math.pow(1 - raw, 3);   // ease-out cubic
+
+            canvas.setZoomRaw(startZoom + (targetZoom - startZoom) * p);
+            canvas.setPan(
+                startPan.x + (targetPan.x - startPan.x) * p,
+                startPan.y + (targetPan.y - startPan.y) * p,
+            );
+            applyTransform();
+
+            if (raw < 1) {
+                _zoomRafId = requestAnimationFrame(tick);
+            } else {
+                canvas.setZoomRaw(targetZoom);
+                canvas.setPan(targetPan.x, targetPan.y);
+                applyTransform();
+                onComplete?.();
+            }
+        };
+        _zoomRafId = requestAnimationFrame(tick);
+    }
+
     // ─── Event binding ────────────────────────────────────────────────────────
 
     function _onWheel(ev) {
@@ -168,5 +212,5 @@ export function bindPanZoom(targetEl, viewportEl, canvas, opts = {}) {
         targetEl.removeEventListener('pointercancel', _onPointerStop);
     }
 
-    return { applyTransform, animateTo, destroy };
+    return { applyTransform, animateTo, animateToFit, destroy };
 }
