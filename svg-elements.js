@@ -71,7 +71,7 @@ export function updateNodePosition(el, d) {
 /**
  * Create an SVG <path> edge element and append it to parentEl.
  * @param {SVGElement} parentEl
- * @param {object}     d  Edge render data: { uid, srcUid, targetUid, path, style: { stroke, strokeWidth?, dashArray? } }
+ * @param {object}     d  Edge render data: { uid, srcUid, targetUid, path, style: { stroke, strokeWidth?, dashArray?, className? } }
  * @returns {SVGPathElement}
  */
 export function createEdgeElement(parentEl, d) {
@@ -228,4 +228,5 @@ function _applyEdgeStyle(el, d) {
     el.setAttribute('stroke',           d.style.stroke);
     el.setAttribute('stroke-width',     d.style.strokeWidth  ?? '2px');
     el.setAttribute('stroke-dasharray', d.style.dashArray    ?? '');
+    if (d.style.className != null) el.className.baseVal = d.style.className;
 }
