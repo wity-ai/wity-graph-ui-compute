@@ -29,6 +29,7 @@ export { relativeScreenPos }      from './overlay-geometry.js';
 export { createToolbarRegistry }  from './toolbar-registry.js';
 export { bindContextMenu }        from './context-menu.js';
 export { computePortDots }        from './port-dots.js';
+export { computeObjectPositions } from './object-positions.js';
 
 export {
     ensureLayer,
