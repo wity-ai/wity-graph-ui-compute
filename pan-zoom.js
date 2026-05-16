@@ -19,15 +19,21 @@
  * @param {object}           canvas              GraphCanvasState or PanZoomState instance
  * @param {object}           [opts]
  * @param {Function}         [opts.onTransformChange]   Called after every transform apply
- * @param {Function}         [opts.onApplyTransform]    CSS mode: called with transform string
- *                                                       instead of writing to viewportEl
+ * @param {'svg'|'css'}      [opts.mode]                Explicit mode. 'svg' writes transform
+ *                                                       attribute on viewportEl. 'css' calls
+ *                                                       onApplyTransform instead. Inferred from
+ *                                                       onApplyTransform presence if omitted.
+ * @param {Function}         [opts.onApplyTransform]    Required in CSS mode — called with
+ *                                                       transform string on every change
  * @param {'background'|'any'} [opts.dragTarget='background']
  *                                                'any' — drag starts on any pointer event
  *                                                'background' — default SVG behaviour
  * @returns {{ applyTransform, animateTo, animateToFit, destroy }}
  */
 export function bindPanZoom(targetEl, viewportEl, canvas, opts = {}) {
-    const { onTransformChange, onApplyTransform, dragTarget = 'background' } = opts;
+    const { onTransformChange, onApplyTransform, dragTarget = 'background', mode } = opts;
+    // CSS mode: explicit mode:'css', or inferred when onApplyTransform is provided
+    const cssMode = mode === 'css' || (mode == null && onApplyTransform != null);
 
     const PAN_ANIMATION_DURATION = 300;   // ms
     const PAN_ANIMATION_INTERVAL = 15;    // ms per step
@@ -39,8 +45,8 @@ export function bindPanZoom(targetEl, viewportEl, canvas, opts = {}) {
     // ─── Core apply ───────────────────────────────────────────────────────────
 
     function applyTransform() {
-        if (onApplyTransform) {
-            onApplyTransform(canvas.getTransform());
+        if (cssMode) {
+            onApplyTransform?.(canvas.getTransform());
         } else if (viewportEl) {
             viewportEl.setAttribute('transform', canvas.getTransform());
         }
