@@ -163,6 +163,8 @@ export function bindPanZoom(targetEl, viewportEl, canvas, opts = {}) {
 
     // ─── Event binding ────────────────────────────────────────────────────────
 
+    targetEl.style.touchAction = 'none';
+
     function _onWheel(ev) {
         ev.preventDefault();
         const rect   = targetEl.getBoundingClientRect();
@@ -171,33 +173,110 @@ export function bindPanZoom(targetEl, viewportEl, canvas, opts = {}) {
         applyTransform();
     }
 
+    // ─── Pointer tracking (single-pointer pan + multi-pointer pinch-zoom) ────
+
+    const _pointers = new Map();
     let _dragging = false;
     let _lastX = 0, _lastY = 0;
+    let _pinching = false;
+    let _lastPinchDist = 0;
+    let _lastPinchMidX = 0;
+    let _lastPinchMidY = 0;
+
+    function _pointerMid() {
+        const pts = [..._pointers.values()];
+        return {
+            x: (pts[0].x + pts[1].x) / 2,
+            y: (pts[0].y + pts[1].y) / 2,
+        };
+    }
+
+    function _pointerDist() {
+        const pts = [..._pointers.values()];
+        const dx = pts[1].x - pts[0].x;
+        const dy = pts[1].y - pts[0].y;
+        return Math.sqrt(dx * dx + dy * dy);
+    }
 
     function _onPointerDown(ev) {
         const isBackground = dragTarget === 'any'
             || ev.target === targetEl
             || ev.target.getAttribute('name') === 'background';
         if (!isBackground) return;
-        _dragging = true;
-        _lastX = ev.clientX;
-        _lastY = ev.clientY;
+
+        _pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
         if (targetEl.setPointerCapture) targetEl.setPointerCapture(ev.pointerId);
+
+        if (_pointers.size === 2) {
+            _dragging = false;
+            _pinching = true;
+            _lastPinchDist = _pointerDist();
+            const mid = _pointerMid();
+            _lastPinchMidX = mid.x;
+            _lastPinchMidY = mid.y;
+        } else if (_pointers.size === 1) {
+            _dragging = true;
+            _pinching = false;
+            _lastX = ev.clientX;
+            _lastY = ev.clientY;
+        }
+
         document.body.style.userSelect = 'none';
     }
 
     function _onPointerMove(ev) {
-        if (!_dragging) return;
-        canvas.panBy(ev.clientX - _lastX, ev.clientY - _lastY);
-        _lastX = ev.clientX;
-        _lastY = ev.clientY;
-        applyTransform();
+        if (!_pointers.has(ev.pointerId)) return;
+        _pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+
+        if (_pinching && _pointers.size >= 2) {
+            const dist = _pointerDist();
+            const mid  = _pointerMid();
+            const rect = targetEl.getBoundingClientRect();
+
+            // Pinch zoom around midpoint
+            if (_lastPinchDist > 0) {
+                const factor = dist / _lastPinchDist;
+                const fx = mid.x - rect.left;
+                const fy = mid.y - rect.top;
+                canvas.zoomToPoint(canvas.zoom * factor, fx, fy);
+            }
+
+            // Pan by midpoint delta
+            canvas.panBy(mid.x - _lastPinchMidX, mid.y - _lastPinchMidY);
+
+            _lastPinchDist = dist;
+            _lastPinchMidX = mid.x;
+            _lastPinchMidY = mid.y;
+            applyTransform();
+            return;
+        }
+
+        if (_dragging) {
+            canvas.panBy(ev.clientX - _lastX, ev.clientY - _lastY);
+            _lastX = ev.clientX;
+            _lastY = ev.clientY;
+            applyTransform();
+        }
     }
 
-    function _onPointerStop() {
-        if (!_dragging) return;
-        _dragging = false;
-        document.body.style.userSelect = '';
+    function _onPointerStop(ev) {
+        _pointers.delete(ev.pointerId);
+
+        if (_pinching) {
+            _pinching = false;
+            // If one pointer remains, resume single-pointer pan from its current position
+            if (_pointers.size === 1) {
+                const remaining = [..._pointers.values()][0];
+                _dragging = true;
+                _lastX = remaining.x;
+                _lastY = remaining.y;
+            }
+        }
+
+        if (_pointers.size === 0) {
+            _dragging = false;
+            document.body.style.userSelect = '';
+        }
     }
 
     targetEl.addEventListener('wheel',         _onWheel,       { passive: false });
@@ -211,6 +290,7 @@ export function bindPanZoom(targetEl, viewportEl, canvas, opts = {}) {
     function destroy() {
         clearInterval(_panIntervalId);
         cancelAnimationFrame(_zoomRafId);
+        targetEl.style.touchAction = '';
         targetEl.removeEventListener('wheel',         _onWheel);
         targetEl.removeEventListener('pointerdown',   _onPointerDown);
         targetEl.removeEventListener('pointermove',   _onPointerMove);
