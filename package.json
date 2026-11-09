@@ -9,8 +9,8 @@
   },
   "keywords": ["graph", "svg", "ui-compute", "dom", "geometry"],
   "license": "MIT",
-  "dependencies": {
-    "@wity/graph-headless": "github:Vritti-ai/wity-graph-headless#v0.2.9"
+  "peerDependencies": {
+    "@wity/graph-headless": "^0.2.16 || ^0.4.1"
   },
   "publishConfig": {
     "access": "public"
