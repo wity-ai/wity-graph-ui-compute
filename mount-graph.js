@@ -9,14 +9,19 @@
  *   kg-link    { srcUid, srcPort, targetUid }  a link was drawn from a node's output to another node — the host adds it
  *   kg-field   { uid, field, value }  something typed in a node, in a field marked [data-kg-field]
  *   kg-view    { pan, zoom }          the view was panned or zoomed
+ *   kg-context { uid, x, y, graphX, graphY }  a right-click on a node (uid) or the canvas (uid null): x, y in the element,
+ *                                      graphX, graphY in graph units — the host shows its menu
  *
- *   const view = mountGraph(element, { markup, drawers, place, edges, draggable })
+ *   const view = mountGraph(element, { markup, drawers, place, edges, draggable, backdrop })
+ *   backdrop: SVG markup drawn behind everything, panned and zoomed with it (a grid, its <defs> with it)
  *   view.update(graph)   draw the graph as it now is (only what changed is replaced)
  *   view.select(uids)    view.fit()    view.destroy()
  *   view.hide(uids) / view.show(uids?)  take nodes out of sight, with their links and points (show(): all) — a replay
  *   view.mark(uid, name, on)            a mark on a node's element, kept across redraws: data-<name> (highlighted…)
+ *   view.markLinks(uid, name, on)       a mark on every link of a node, kept across redraws: data-<name> (running…)
  *   view.hideType(type, hidden)         every node of a type out of sight (a layer)
  *   view.canvas, view.panZoom           the pan/zoom state and its controller (animateTo, animateToFit, applyTransform)
+ *   view.svg                            the drawing's <svg>
  *
  * markup: @wity-ai/graph-markup (given, so this layer holds no drawing of its own and no copy of it).
  */
@@ -27,7 +32,7 @@ import { bindPortDrag } from './port-drag.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 
-export function mountGraph(element, { markup, drawers, place, edges = (e) => e.type !== 'contains', draggable = true } = {}) {
+export function mountGraph(element, { markup, drawers, place, edges = (e) => e.type !== 'contains', draggable = true, backdrop = '' } = {}) {
     if (!markup?.drawNode) throw new Error('mountGraph: markup — @wity-ai/graph-markup');
     element.replaceChildren();
     const style = document.createElement('style');
@@ -41,7 +46,9 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
     const nodeLayer = document.createElementNS(SVG, 'g'); nodeLayer.setAttribute('class', 'kg-nodes');
     const portLayer = document.createElementNS(SVG, 'g'); portLayer.setAttribute('class', 'kg-ports');
     const draft = document.createElementNS(SVG, 'path'); draft.setAttribute('class', 'kg-link-draft'); draft.style.display = 'none';
-    viewport.append(edgeLayer, nodeLayer, portLayer, draft);
+    const behind = document.createElementNS(SVG, 'g'); behind.setAttribute('class', 'kg-backdrop');
+    if (backdrop) behind.innerHTML = backdrop;
+    viewport.append(behind, edgeLayer, nodeLayer, portLayer, draft);
     svg.append(viewport);
     element.append(style, svg);
 
@@ -51,6 +58,8 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
     const hiddenTypes = new Set();    // node types out of sight (a layer)
     const isHidden = (uid) => hidden.has(uid) || hiddenTypes.has(graph?.getNode(uid)?.type);
     const marks = new Map();          // uid → Set of mark names
+    const linkMarks = new Map();      // node uid → Set of mark names, put on its links
+    const linkMarkNames = new Set();  // every name a link has been marked with
     const drawn = new Map();          // key → markup string last drawn
     let graph = null, ctx = null, selected = new Set();
     let gestured = false;             // a drag or a link just ended: the click that follows it (same task) is not a click
@@ -98,6 +107,8 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
         for (const e of edgeLayer.children) {
             const edge = graph?.getEdge(e.getAttribute('data-kg-key'));
             e.toggleAttribute('data-kg-hidden', !edge || isHidden(edge.srcUid) || isHidden(edge.targetUid));
+            const names = new Set([...(linkMarks.get(edge?.srcUid) ?? []), ...(linkMarks.get(edge?.targetUid) ?? [])]);
+            for (const m of linkMarkNames) e.toggleAttribute(`data-${m}`, names.has(m));
         }
     }
 
@@ -189,6 +200,16 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
     }
     svg.addEventListener('click', onClick);
 
+    function onContext(ev) {
+        ev.preventDefault();
+        const r = element.getBoundingClientRect();
+        const x = ev.clientX - r.left, y = ev.clientY - r.top;
+        const { x: graphX, y: graphY } = canvas.screenToSvg(x, y);
+        const uid = ev.target.closest?.('.kg-node')?.getAttribute('data-kg-key') ?? null;
+        tell('kg-context', { uid, x, y, graphX, graphY });
+    }
+    svg.addEventListener('contextmenu', onContext);
+
     return {
         element,
         update(next) {
@@ -218,18 +239,26 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
             marks.set(uid, set);
             nodeLayer.querySelector(`:scope > [data-kg-key="${CSS.escape(uid)}"]`)?.toggleAttribute(`data-${name}`, on);
         },
+        markLinks(uid, name, on = true) {
+            if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error(`mountGraph: mark '${name}'`);
+            const set = linkMarks.get(uid) ?? new Set();
+            if (on) set.add(name); else set.delete(name);
+            linkMarks.set(uid, set);
+            linkMarkNames.add(name);
+            dressLinks();
+        },
         hideType(type, off = true) {
             if (off) hiddenTypes.add(type); else hiddenTypes.delete(type);
             this.show([]);
         },
-        canvas, panZoom,
+        canvas, panZoom, svg,
         get selection() { return [...selected]; },
         fit() {
             if (!graph) return;
             const boxes = graph.getNodes().map((n) => ctx.box(n.uid)).filter(Boolean);
             panZoom.animateToFit(getFitToContent(boxes, { width: svg.clientWidth, height: svg.clientHeight }));
         },
-        destroy() { svg.removeEventListener('click', onClick); svg.removeEventListener('input', onInput);
+        destroy() { svg.removeEventListener('click', onClick); svg.removeEventListener('contextmenu', onContext); svg.removeEventListener('input', onInput);
             svg.removeEventListener('pointerover', onHover); svg.removeEventListener('pointerleave', onHover); panZoom.destroy?.(); element.replaceChildren(); drawn.clear(); },
     };
 }
