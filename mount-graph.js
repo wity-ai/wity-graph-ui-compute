@@ -8,10 +8,15 @@
  *   kg-action  { uid, action, el }    something in a node marked [data-kg-action] was clicked
  *   kg-link    { srcUid, srcPort, targetUid }  a link was drawn from a node's output to another node — the host adds it
  *   kg-field   { uid, field, value }  something typed in a node, in a field marked [data-kg-field]
+ *   kg-view    { pan, zoom }          the view was panned or zoomed
  *
  *   const view = mountGraph(element, { markup, drawers, place, edges, draggable })
  *   view.update(graph)   draw the graph as it now is (only what changed is replaced)
  *   view.select(uids)    view.fit()    view.destroy()
+ *   view.hide(uids) / view.show(uids?)  take nodes out of sight, with their links and points (show(): all) — a replay
+ *   view.mark(uid, name, on)            a mark on a node's element, kept across redraws: data-<name> (highlighted…)
+ *   view.hideType(type, hidden)         every node of a type out of sight (a layer)
+ *   view.canvas, view.panZoom           the pan/zoom state and its controller (animateTo, animateToFit, applyTransform)
  *
  * markup: @wity-ai/graph-markup (given, so this layer holds no drawing of its own and no copy of it).
  */
@@ -41,7 +46,11 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
     element.append(style, svg);
 
     const canvas = new PanZoomState();
-    const panZoom = bindPanZoom(svg, viewport, canvas);
+    const panZoom = bindPanZoom(svg, viewport, canvas, { onTransformChange: () => tell('kg-view', { pan: canvas.pan, zoom: canvas.zoom }) });
+    const hidden = new Set();         // node uids out of sight
+    const hiddenTypes = new Set();    // node types out of sight (a layer)
+    const isHidden = (uid) => hidden.has(uid) || hiddenTypes.has(graph?.getNode(uid)?.type);
+    const marks = new Map();          // uid → Set of mark names
     const drawn = new Map();          // key → markup string last drawn
     let graph = null, ctx = null, selected = new Set();
     let gestured = false;             // a drag or a link just ended: the click that follows it (same task) is not a click
@@ -78,7 +87,22 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
         }
     }
 
+    /** What a node's element carries of the view: hidden, its marks. */
+    function dress(el, uid) {
+        el.toggleAttribute('data-kg-hidden', isHidden(uid));
+        for (const m of marks.get(uid) ?? []) el.setAttribute(`data-${m}`, '');
+    }
+    /** Links and points out of sight with either end. */
+    function dressLinks() {
+        for (const p of portLayer.children) p.toggleAttribute('data-kg-hidden', isHidden(p.getAttribute('data-node-uid')));
+        for (const e of edgeLayer.children) {
+            const edge = graph?.getEdge(e.getAttribute('data-kg-key'));
+            e.toggleAttribute('data-kg-hidden', !edge || isHidden(edge.srcUid) || isHidden(edge.targetUid));
+        }
+    }
+
     function bindNode(el, uid) {
+        dress(el, uid);
         el.toggleAttribute('aria-selected', selected.has(uid));
         if (selected.has(uid)) el.setAttribute('aria-selected', 'true');
         if (!draggable) return;
@@ -102,6 +126,7 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
         const nodes = graph.getNodes().filter((n) => ctx.box(n.uid));
         patch(portLayer, nodes.flatMap((n) => markup.portsOf(n, ctx)), 'p:');
         patch(edgeLayer, graph.getEdges().filter(edges).map((e) => [e.uid, markup.drawEdge(e, ctx)]).filter(([, h]) => h), 'e:');
+        dressLinks();
     }
 
     function bindPort(el) {
@@ -176,6 +201,28 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
             showSelection();
         },
         select(uids = []) { selected = new Set(uids); showSelection(); },
+        hide(uids) {
+            for (const u of uids) hidden.add(u);
+            for (const el of nodeLayer.children) dress(el, el.getAttribute('data-kg-key'));
+            dressLinks();
+        },
+        show(uids) {
+            if (uids) for (const u of uids) hidden.delete(u); else hidden.clear();
+            for (const el of nodeLayer.children) dress(el, el.getAttribute('data-kg-key'));
+            dressLinks();
+        },
+        mark(uid, name, on = true) {
+            if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error(`mountGraph: mark '${name}'`);
+            const set = marks.get(uid) ?? new Set();
+            if (on) set.add(name); else set.delete(name);
+            marks.set(uid, set);
+            nodeLayer.querySelector(`:scope > [data-kg-key="${CSS.escape(uid)}"]`)?.toggleAttribute(`data-${name}`, on);
+        },
+        hideType(type, off = true) {
+            if (off) hiddenTypes.add(type); else hiddenTypes.delete(type);
+            this.show([]);
+        },
+        canvas, panZoom,
         get selection() { return [...selected]; },
         fit() {
             if (!graph) return;
