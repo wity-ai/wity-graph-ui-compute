@@ -57,3 +57,7 @@ export { bindPortDrag }       from './port-drag.js';
 // Bridges DOM pointer events to SVG-space coordinates for session/presence use.
 // Feed results into SessionLog.record() or PresenceState.updateCursor().
 export { bindCursorCapture }  from './cursor-capture.js';
+
+// ─── A knowledge graph on the page ────────────────────────────────────────────
+// graph-markup's drawing mounted with no framework; what happens is told as DOM events.
+export { mountGraph }         from './mount-graph.js';
