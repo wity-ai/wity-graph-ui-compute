@@ -6,6 +6,8 @@
  *   kg-select  { uids }               the selection changed (click; shift/meta-click adds)
  *   kg-move    { uid, x, y }          a node was dragged to x, y (graph units) — the host moves it and updates
  *   kg-action  { uid, action, el }    something in a node marked [data-kg-action] was clicked
+ *   kg-link    { srcUid, srcPort, targetUid }  a link was drawn from a node's output to another node — the host adds it
+ *   kg-field   { uid, field, value }  something typed in a node, in a field marked [data-kg-field]
  *
  *   const view = mountGraph(element, { markup, drawers, place, edges, draggable })
  *   view.update(graph)   draw the graph as it now is (only what changed is replaced)
@@ -13,9 +15,10 @@
  *
  * markup: @wity-ai/graph-markup (given, so this layer holds no drawing of its own and no copy of it).
  */
-import { PanZoomState, getFitToContent } from '@wity/graph-headless';
+import { PanZoomState, getFitToContent, getNodeAtPoint, horizontalLinkPath } from '@wity/graph-headless';
 import { bindPanZoom } from './pan-zoom.js';
 import { bindNodeDrag } from './node-drag.js';
+import { bindPortDrag } from './port-drag.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 
@@ -31,7 +34,9 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
     viewport.setAttribute('class', 'kg-viewport');
     const edgeLayer = document.createElementNS(SVG, 'g'); edgeLayer.setAttribute('class', 'kg-edges');
     const nodeLayer = document.createElementNS(SVG, 'g'); nodeLayer.setAttribute('class', 'kg-nodes');
-    viewport.append(edgeLayer, nodeLayer);
+    const portLayer = document.createElementNS(SVG, 'g'); portLayer.setAttribute('class', 'kg-ports');
+    const draft = document.createElementNS(SVG, 'path'); draft.setAttribute('class', 'kg-link-draft'); draft.style.display = 'none';
+    viewport.append(edgeLayer, nodeLayer, portLayer, draft);
     svg.append(viewport);
     element.append(style, svg);
 
@@ -39,6 +44,8 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
     const panZoom = bindPanZoom(svg, viewport, canvas);
     const drawn = new Map();          // key → markup string last drawn
     let graph = null, ctx = null, selected = new Set();
+    let gestured = false;             // a drag or a link just ended: the click that follows it (same task) is not a click
+    const gesture = () => { gestured = true; setTimeout(() => { gestured = false; }, 0); };
 
     const tell = (type, detail) => element.dispatchEvent(new CustomEvent(type, { detail, bubbles: true }));
     const parse = (html) => {
@@ -61,6 +68,7 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
                 el = fresh;
                 drawn.set(prefix + key, html);
                 if (prefix === 'n:') bindNode(el, key);
+                if (prefix === 'p:') bindPort(el);
             }
             before = el.nextElementSibling;
         }
@@ -82,10 +90,54 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
                 const z = canvas.zoom || 1;
                 at = { x: at.x + dx / z, y: at.y + dy / z };
                 el.setAttribute('x', at.x); el.setAttribute('y', at.y);
+                Object.assign(ctx.box(uid), at);   // the links follow it until the host updates the graph
+                drawLinks();
             },
-            onEnd: () => { tell('kg-move', { uid, x: at.x, y: at.y }); at = null; },
+            onEnd: () => { gesture(); drawn.delete('n:' + uid); tell('kg-move', { uid, x: at.x, y: at.y }); at = null; },
         });
     }
+
+    /** Links and link points, as the boxes now are (after an update, or while a node is dragged). */
+    function drawLinks() {
+        const nodes = graph.getNodes().filter((n) => ctx.box(n.uid));
+        patch(portLayer, nodes.flatMap((n) => markup.portsOf(n, ctx)), 'p:');
+        patch(edgeLayer, graph.getEdges().filter(edges).map((e) => [e.uid, markup.drawEdge(e, ctx)]).filter(([, h]) => h), 'e:');
+    }
+
+    function bindPort(el) {
+        if (el.getAttribute('data-side') !== 'output') return;
+        const srcUid = el.getAttribute('data-node-uid');
+        const srcPort = el.getAttribute('data-port').slice(srcUid.length + 1);
+        const from = [Number(el.getAttribute('cx')), Number(el.getAttribute('cy'))];
+        const boxes = () => graph.getNodes().map((n) => ({ uid: n.uid, ...ctx.box(n.uid) })).filter((b) => Number.isFinite(b.x));
+        bindPortDrag(el, viewport, {
+            onStart: () => { draft.setAttribute('d', horizontalLinkPath(from, from)); draft.style.display = ''; },
+            onMove: ({ x, y }) => draft.setAttribute('d', horizontalLinkPath(from, [x, y])),
+            onDrop: ({ x, y }) => {
+                gesture();
+                draft.style.display = 'none';
+                const target = getNodeAtPoint(x, y, boxes(), { exclude: [srcUid] });
+                if (target) tell('kg-link', { srcUid, srcPort, targetUid: target.uid });
+            },
+            onCancel: () => { draft.style.display = 'none'; },
+        });
+    }
+
+    /** A node's link points light up while it is under the pointer. */
+    function onHover(ev) {
+        const uid = ev.type === 'pointerleave' ? null : ev.target.closest?.('.kg-node')?.getAttribute('data-kg-key')
+            ?? ev.target.closest?.('.kg-port')?.getAttribute('data-node-uid');
+        for (const p of portLayer.children) p.toggleAttribute('data-hot', p.getAttribute('data-node-uid') === uid);
+    }
+    svg.addEventListener('pointerover', onHover);
+    svg.addEventListener('pointerleave', onHover);
+
+    function onInput(ev) {
+        const field = ev.target.closest?.('[data-kg-field]');
+        const node = field?.closest('.kg-node');
+        if (node) tell('kg-field', { uid: node.getAttribute('data-kg-key'), field: field.getAttribute('data-kg-field'), value: field.value ?? field.textContent });
+    }
+    svg.addEventListener('input', onInput);
 
     function showSelection() {
         for (const el of nodeLayer.children) {
@@ -95,6 +147,7 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
     }
 
     function onClick(ev) {
+        if (gestured) { gestured = false; return; }
         const node = ev.target.closest?.('.kg-node');
         const act = ev.target.closest?.('[data-kg-action]');
         if (node && act && node.contains(act)) {
@@ -118,7 +171,7 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
             ctx = markup.graphContext(graph, { drawers, place });
             const nodes = graph.getNodes().filter((n) => ctx.box(n.uid));
             patch(nodeLayer, nodes.map((n) => [n.uid, markup.drawNode(n, ctx)]), 'n:');
-            patch(edgeLayer, graph.getEdges().filter(edges).map((e) => [e.uid, markup.drawEdge(e, ctx)]).filter(([, h]) => h), 'e:');
+            drawLinks();
             for (const uid of [...selected]) if (!ctx.box(uid)) selected.delete(uid);
             showSelection();
         },
@@ -129,6 +182,7 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
             const boxes = graph.getNodes().map((n) => ctx.box(n.uid)).filter(Boolean);
             panZoom.animateToFit(getFitToContent(boxes, { width: svg.clientWidth, height: svg.clientHeight }));
         },
-        destroy() { svg.removeEventListener('click', onClick); panZoom.destroy?.(); element.replaceChildren(); drawn.clear(); },
+        destroy() { svg.removeEventListener('click', onClick); svg.removeEventListener('input', onInput);
+            svg.removeEventListener('pointerover', onHover); svg.removeEventListener('pointerleave', onHover); panZoom.destroy?.(); element.replaceChildren(); drawn.clear(); },
     };
 }
