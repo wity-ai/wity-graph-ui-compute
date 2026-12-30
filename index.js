@@ -61,3 +61,5 @@ export { bindCursorCapture }  from './cursor-capture.js';
 // ─── A knowledge graph on the page ────────────────────────────────────────────
 // graph-markup's drawing mounted with no framework; what happens is told as DOM events.
 export { mountGraph }         from './mount-graph.js';
+export { mountNodeLayer }     from './node-layer.js';
+export { planNodes, screenTransform, linksInSight, boxOf } from './node-plan.js';
