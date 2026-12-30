@@ -12,9 +12,12 @@
  *   kg-context { uid, x, y, graphX, graphY }  a right-click on a node (uid) or the canvas (uid null): x, y in the element,
  *                                      graphX, graphY in graph units — the host shows its menu
  *
- *   const view = mountGraph(element, { markup, drawers, place, edges, draggable, backdrop, nodes, links })
+ *   const view = mountGraph(element, { markup, drawers, place, edges, draggable, selectable, contextMenu, canvas, backdrop, nodes, links })
+ *   selectable:  a click selects (kg-select) — false: a view to read, where a click is the host's
+ *   contextMenu: a right-click is told (kg-context), the browser's menu not shown — false: the browser's menu
+ *   canvas:      the pan/zoom state (a PanZoomState of @wity/graph-headless) — the host's, with its zoom limits
  *   backdrop: SVG markup drawn behind everything, panned and zoomed with it (a grid, its <defs> with it)
- *   nodes:    { mount(uid, node) → Element, update?(uid, node, el), unmount?(uid, el), changed?(before, now) } — each node a real element the
+ *   nodes:    { mount(uid, node) → Element, update?(uid, node, el), attached?(uid, el), unmount?(uid, el), changed?(before, now) } — each node a real element the
  *             host makes once and keeps (live content: a map simulating, a machine), placed in a layer over the drawing
  *             (./node-layer.js) and as tall as it is drawn; none given: each node graph-markup's, as markup
  *   links:    (group) => { draw(edges, box), destroy?() } — the links drawn by what is given, in that SVG group: the
@@ -27,7 +30,11 @@
  *   view.markLinks(uid, name, on)       a mark on every link of a node, kept across redraws: data-<name> (running…)
  *   view.hideType(type, hidden)         every node of a type out of sight (a layer)
  *   view.box(uid), view.element(uid)    where a node is (graph units, as drawn), and its element
- *   view.layer(name)                    an SVG group of the host's, under the links, panned and zoomed with them (a drawing)
+ *   view.place(uid, { x?, y?, w? })     a node somewhere else, or as wide, its links following, until the next update —
+ *                                       while the host moves or sizes it (an editor's own dragging)
+ *   view.layer(name, { over })          an SVG group of the host's, panned and zoomed with the drawing: under the
+ *                                       links (a drawing), or over them (over: a selection being drawn)
+ *   view.nodes                          the element nodes that are elements are in (null: nodes are markup)
  *   view.canvas, view.panZoom           the pan/zoom state and its controller (animateTo, animateToFit, applyTransform)
  *   view.svg                            the drawing's <svg>
  *
@@ -44,7 +51,7 @@ const SVG = 'http://www.w3.org/2000/svg';
 // a node of the layer out of sight takes no room and no pointer (what is out of sight is out of the way)
 const LAYER_CSS = '.kg-node-layer > [data-kg-hidden] { display: none !important; }';
 
-export function mountGraph(element, { markup, drawers, place, edges = (e) => e.type !== 'contains', draggable = true, backdrop = '', nodes: host = null, links: linkDrawer = null } = {}) {
+export function mountGraph(element, { markup, drawers, place, edges = (e) => e.type !== 'contains', draggable = true, selectable = true, contextMenu = true, canvas = new PanZoomState(), backdrop = '', nodes: host = null, links: linkDrawer = null } = {}) {
     if (!markup?.drawNode) throw new Error('mountGraph: markup — @wity-ai/graph-markup');
     const placeOf = place ?? markup.ownPlace;
     element.replaceChildren();
@@ -65,11 +72,10 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
     svg.append(viewport);
     element.append(style, svg);
 
-    const canvas = new PanZoomState();
     // nodes that are elements (host): in a layer over the drawing, placed whenever the view moves
     const layer = host ? mountNodeLayer(element, {
         canvas,
-        mount: host.mount, update: host.update, unmount: host.unmount, ...(host.changed ? { changed: host.changed } : {}),
+        mount: host.mount, update: host.update, attached: host.attached, unmount: host.unmount, ...(host.changed ? { changed: host.changed } : {}),
         onResize: () => { if (graph) { ctx = contextOf(graph); drawLinks(); } },
     }) : null;
     if (layer && getComputedStyle(element).position === 'static') element.style.position = 'relative';
@@ -100,16 +106,21 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
         const p = placeOf(n);
         if (!p || !layer) return p;
         const b = layer.box(n.uid);
-        return b ? { ...p, h: b.h } : p;
+        return b?.h ? { ...p, h: b.h } : p;     // not drawn yet (out of sight): as tall as it says
     };
     const contextOf = (g) => markup.graphContext(g, { drawers, place: placed });
     /** Every node's element, wherever it is drawn. */
     const nodeEls = () => (layer ? layer.uids.map((u) => layer.element(u)).filter(Boolean) : [...nodeLayer.children]);
     const nodeEl = (uid) => (layer ? layer.element(uid) : nodeLayer.querySelector(`:scope > [data-kg-key="${CSS.escape(uid)}"]`));
     /** The node an event happened in. */
-    const nodeAt = (target) => (layer
-        ? (layer.root.contains(target) ? target.closest?.('.kg-node-layer > [data-kg-key]') : null)
-        : target.closest?.('.kg-node'));
+    const nodeAt = (target) => {
+        if (!layer) return target.closest?.('.kg-node');
+        if (!layer.root.contains(target)) return null;
+        // this graph's node — not one of a graph drawn inside it (a board shown in a card)
+        let el = target.closest?.('[data-kg-key]');
+        while (el && el.parentElement !== layer.root) el = el.parentElement?.closest('[data-kg-key]');
+        return el;
+    };
 
     /** Put each piece where it belongs, replacing only what drew differently, in the graph's order. */
     function patch(into, pieces, prefix) {
@@ -154,8 +165,8 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
 
     function bindNode(el, uid) {
         dress(el, uid);
-        el.toggleAttribute('aria-selected', selected.has(uid));
-        if (selected.has(uid)) el.setAttribute('aria-selected', 'true');
+        if (selectable) el.toggleAttribute('aria-selected', selected.has(uid));
+        if (selectable && selected.has(uid)) el.setAttribute('aria-selected', 'true');
         if (!draggable) return;
         let at = null;
         bindNodeDrag(el, {
@@ -164,13 +175,26 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
             onDrag: ({ dx, dy }) => {
                 const z = canvas.zoom || 1;
                 at = { x: at.x + dx / z, y: at.y + dy / z };
-                if (layer) layer.move(uid, at.x, at.y);
-                else { el.setAttribute('x', at.x); el.setAttribute('y', at.y); }
-                Object.assign(ctx.box(uid), at);   // the links follow it until the host updates the graph
-                drawLinks();
+                placeNode(uid, at);
             },
-            onEnd: () => { gesture(); drawn.delete('n:' + uid); tell('kg-move', { uid, x: at.x, y: at.y }); at = null; },
+            onEnd: () => { gesture(); tell('kg-move', { uid, x: at.x, y: at.y }); at = null; },
         });
+    }
+
+    /** A node somewhere else, or as wide, until the host updates the graph: its links follow it. */
+    function placeNode(uid, at) {
+        const box = ctx?.box(uid);
+        if (!box) return;
+        const to = {};
+        for (const k of ['x', 'y', 'w']) if (Number.isFinite(at[k])) to[k] = at[k];
+        if (layer) layer.move(uid, to);
+        else {
+            const el = nodeEl(uid);
+            for (const [k, v] of Object.entries(to)) el?.setAttribute(k === 'w' ? 'width' : k, v);
+            drawn.delete('n:' + uid);     // drawn where it says at the next update
+        }
+        Object.assign(box, to);
+        drawLinks();
     }
 
     /** Links and link points, as the boxes now are (after an update, or while a node is dragged). */
@@ -223,6 +247,7 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
     element.addEventListener('input', onInput);
 
     function showSelection() {
+        if (!selectable) return;     // what is selected is the host's to show
         for (const el of nodeEls()) {
             const on = selected.has(el.getAttribute('data-kg-key'));
             if (on) el.setAttribute('aria-selected', 'true'); else el.removeAttribute('aria-selected');
@@ -237,7 +262,7 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
             tell('kg-action', { uid: node.getAttribute('data-kg-key'), action: act.getAttribute('data-kg-action'), el: act });
             return;
         }
-        if (!node && !svg.contains(ev.target)) return;     // something of the host's over the drawing: not the canvas
+        if (!selectable || (!node && !svg.contains(ev.target))) return;     // a view to read; or something of the host's over the drawing
         const uid = node?.getAttribute('data-kg-key');
         const next = new Set(ev.shiftKey || ev.metaKey ? selected : []);
         if (uid) { if (next.has(uid) && (ev.shiftKey || ev.metaKey)) next.delete(uid); else next.add(uid); }
@@ -257,7 +282,7 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
         const { x: graphX, y: graphY } = canvas.screenToSvg(x, y);
         tell('kg-context', { uid: node?.getAttribute('data-kg-key') ?? null, x, y, graphX, graphY });
     }
-    element.addEventListener('contextmenu', onContext);
+    if (contextMenu) element.addEventListener('contextmenu', onContext);
 
     return {
         element,
@@ -313,12 +338,19 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
         },
         box(uid) { return ctx?.box(uid) ?? null; },
         element(uid) { return nodeEl(uid) ?? null; },
-        layer(name) {
+        layer(name, { over = false } = {}) {
             if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error(`mountGraph: layer '${name}'`);
             let g = hostLayers.get(name);
-            if (!g) { g = document.createElementNS(SVG, 'g'); g.setAttribute('class', name); viewport.insertBefore(g, edgeLayer); hostLayers.set(name, g); }
+            if (!g) {
+                g = document.createElementNS(SVG, 'g');
+                g.setAttribute('class', name);
+                viewport.insertBefore(g, over ? nodeLayer : edgeLayer);
+                hostLayers.set(name, g);
+            }
             return g;
         },
+        place(uid, at) { placeNode(uid, at); },
+        nodes: layer?.root ?? null,
         canvas, panZoom, svg,
         get selection() { return [...selected]; },
         fit() {

@@ -4,10 +4,11 @@
  * where it is and how wide is this layer's, and it tells how tall each is drawn. Every decision is ./node-plan.js's
  * (pure, tested there): this only carries it out on elements, and measures — the one thing only a browser knows.
  *
- *   const layer = mountNodeLayer(parent, { canvas, mount, update, unmount, changed, onResize })
+ *   const layer = mountNodeLayer(parent, { canvas, mount, update, attached, unmount, changed, onResize })
  *     canvas    the drawing's PanZoomState (@wity/graph-headless): where graph units are on screen
  *     mount     (uid, node) => Element — made once, when a node first is
  *     update    (uid, node, el) => void — the node changed; what it holds is the host's to change
+ *     attached  (uid, el) => void — a node's element is in the document (styles reach it), before it is measured
  *     unmount   (uid, el) => void — the node is gone: end what it started (a simulation, a subscription)
  *     changed   (before, now) => boolean — whether a node is changed (node-plan's SAYS unless a host knows cheaper)
  *     onResize  (uids) => void — nodes drawn at another height (what they hold changed): their links follow.
@@ -15,7 +16,7 @@
  *
  *   layer.set(nodes)   [{ uid, node, x, y, w }] in drawing order (planNodes): made, told, ended, arranged
  *   layer.place()      every node where the view now puts it — on every pan and zoom
- *   layer.move(uid, x, y)  one node somewhere else (graph units), until the next set — while it is dragged
+ *   layer.move(uid, at)    one node somewhere else, or as wide ({ x?, y?, w? }, graph units), until the next set
  *   layer.box(uid)     { x, y, w, h } in graph units, h as tall as it is drawn; null when not there
  *   layer.element(uid) its element      layer.uids  every node, in order      layer.root  the layer's element
  *   layer.destroy()    every node unmounted, the layer taken out
@@ -25,11 +26,13 @@
  */
 import { planNodes, screenTransform, boxOf, SAYS } from './node-plan.js';
 
-export function mountNodeLayer(parent, { canvas, mount, update = () => {}, unmount = () => {}, changed = SAYS, onResize = () => {} } = {}) {
+export function mountNodeLayer(parent, { canvas, mount, update = () => {}, attached = () => {}, unmount = () => {}, changed = SAYS, onResize = () => {} } = {}) {
     if (!canvas || typeof mount !== 'function') throw new Error('mountNodeLayer: canvas (a PanZoomState) and mount are required');
     const root = document.createElement('div');
     root.className = 'kg-node-layer';
-    root.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;';
+    // not a box of its own to scroll or clip: its host clips it, as it does the drawing, and a scroll (focus, find in
+    // the page) moves the host — the nodes and the drawing together
+    root.style.cssText = 'position:absolute;inset:0;pointer-events:none;';
     parent.appendChild(root);
 
     const held = new Map();         // uid → { node, x, y, w, el }
@@ -86,14 +89,19 @@ export function mountNodeLayer(parent, { canvas, mount, update = () => {}, unmou
                 const entry = held.get(plan.order[i]);
                 const fresh = entry.el.parentNode !== root;
                 if (fresh || entry.el.nextSibling !== before) root.insertBefore(entry.el, before);
-                if (fresh) sized.observe(entry.el);
+                if (fresh) { attached(plan.order[i], entry.el); sized.observe(entry.el); }
                 before = entry.el;
                 placeOne(entry);
             }
             order = plan.order;
         },
         place() { for (const entry of held.values()) placeOne(entry); },
-        move(uid, x, y) { const e = held.get(uid); if (e) { e.x = x; e.y = y; placeOne(e); } },
+        move(uid, at) {
+            const e = held.get(uid);
+            if (!e) return;
+            for (const k of ['x', 'y', 'w']) if (Number.isFinite(at[k])) e[k] = at[k];
+            placeOne(e);
+        },
         box(uid) {
             const e = held.get(uid);
             if (!e) return null;
