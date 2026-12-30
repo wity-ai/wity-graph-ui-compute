@@ -20,9 +20,11 @@
  *   nodes:    { mount(uid, node) → Element, update?(uid, node, el), attached?(uid, el), unmount?(uid, el), changed?(before, now) } — each node a real element the
  *             host makes once and keeps (live content: a map simulating, a machine), placed in a layer over the drawing
  *             (./node-layer.js) and as tall as it is drawn; none given: each node graph-markup's, as markup
- *   links:    (group) => { draw(edges, box), destroy?() } — the links drawn by what is given, in that SVG group: the
- *             edges to draw (both ends in sight), and box(uid) where a node is ({ x, y, w, h }, graph units); none
- *             given: graph-markup's, with their link points
+ *   links:    (group) => { draw(edges, box, { moved }), destroy?() } — the links drawn by what is given, in that SVG
+ *             group: the edges to draw (both ends in sight), box(uid) where a node is ({ x, y, w, h }, graph units),
+ *             and moved: only nodes moved or were drawn at another size since the last draw (the same links: their
+ *             routes only) — not moved: the graph, or what is in sight, changed; none given: graph-markup's, with
+ *             their link points
  *   view.update(graph)   draw the graph as it now is (only what changed is replaced)
  *   view.select(uids)    view.fit()    view.destroy()
  *   view.hide(uids) / view.show(uids?)  take nodes out of sight, with their links and points (show(): all) — a replay
@@ -48,6 +50,7 @@ import { mountNodeLayer } from './node-layer.js';
 import { linksInSight } from './node-plan.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
+const MOVED = Object.freeze({ moved: true });     // why links are drawn again: only nodes moved or grew
 // a node of the layer out of sight takes no room and no pointer (what is out of sight is out of the way)
 const LAYER_CSS = '.kg-node-layer > [data-kg-hidden] { display: none !important; }';
 
@@ -76,7 +79,7 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
     const layer = host ? mountNodeLayer(element, {
         canvas,
         mount: host.mount, update: host.update, attached: host.attached, unmount: host.unmount, ...(host.changed ? { changed: host.changed } : {}),
-        onResize: () => { if (graph) { ctx = contextOf(graph); drawLinks(); } },
+        onResize: () => { if (graph) { ctx = contextOf(graph); drawLinks(MOVED); } },
     }) : null;
     if (layer && getComputedStyle(element).position === 'static') element.style.position = 'relative';
     const lines = linkDrawer ? linkDrawer(edgeLayer) : null;
@@ -194,15 +197,15 @@ export function mountGraph(element, { markup, drawers, place, edges = (e) => e.t
             drawn.delete('n:' + uid);     // drawn where it says at the next update
         }
         Object.assign(box, to);
-        drawLinks();
+        drawLinks(MOVED);
     }
 
     /** Links and link points, as the boxes now are (after an update, or while a node is dragged). */
-    function drawLinks() {
+    function drawLinks({ moved = false } = {}) {
         const shown = graph.getEdges().filter(edges);
         if (lines) {
             const box = (uid) => ctx.box(uid);
-            lines.draw(linksInSight(shown, { hidden: isHidden, box }), box);
+            lines.draw(linksInSight(shown, { hidden: isHidden, box }), box, { moved });
             return;
         }
         const nodes = graph.getNodes().filter((n) => ctx.box(n.uid));
