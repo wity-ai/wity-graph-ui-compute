@@ -28,10 +28,13 @@
  * @param {'background'|'any'} [opts.dragTarget='background']
  *                                                'any' — drag starts on any pointer event
  *                                                'background' — default SVG behaviour
+ * @param {(ev: PointerEvent) => boolean} [opts.pans]  whether a press that could pan does: a surface's tool may
+ *                                                claim the background (draw a region, place a thing) — false
+ *                                                leaves the press to it. Default: every such press pans
  * @returns {{ applyTransform, animateTo, animateToFit, destroy }}
  */
 export function bindPanZoom(targetEl, viewportEl, canvas, opts = {}) {
-    const { onTransformChange, onApplyTransform, dragTarget = 'background', mode } = opts;
+    const { onTransformChange, onApplyTransform, dragTarget = 'background', mode, pans } = opts;
     // CSS mode: explicit mode:'css', or inferred when onApplyTransform is provided
     const cssMode = mode === 'css' || (mode == null && onApplyTransform != null);
 
@@ -202,7 +205,7 @@ export function bindPanZoom(targetEl, viewportEl, canvas, opts = {}) {
         const isBackground = dragTarget === 'any'
             || ev.target === targetEl
             || ev.target.getAttribute('name') === 'background';
-        if (!isBackground) return;
+        if (!isBackground || (pans && !pans(ev))) return;
 
         _pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
         if (targetEl.setPointerCapture) targetEl.setPointerCapture(ev.pointerId);
